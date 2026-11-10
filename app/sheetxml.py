@@ -35,6 +35,22 @@ def _is_number(v):
         return False
 
 
+def _dedupe_xf_attrs(styles_xml):
+    """Drop repeated attributes inside <xf ...> tags (first one wins).
+    Repairs styles.xml written by older versions that duplicated applyFont."""
+    def fix(m):
+        seen = set()
+
+        def keep(a):
+            name = a.group(1)
+            if name in seen:
+                return ""
+            seen.add(name)
+            return a.group(0)
+        return re.sub(r'\s([\w:]+)="[^"]*"', keep, m.group(0))
+    return re.sub(r"<xf\b[^>]*>", fix, styles_xml)
+
+
 class SheetEditor:
     """Edits one .xlsx file. Read it to self.data = {part: bytes}."""
 
@@ -266,15 +282,17 @@ class SheetEditor:
             '<scheme val="minor"/></font></fonts>' % (btag, font_color))
 
         new_xf = base_xf
-        # strip any existing fill/font refs, then point them at our variants
-        new_xf = re.sub(r'fillId="\d+"', '', new_xf)
-        new_xf = re.sub(r'fontId="\d+"', '', new_xf)
+        # strip any existing fill/font refs AND their apply flags (re-adding
+        # applyFill/applyFont while the base already had them made a duplicate
+        # attribute = invalid XML, which Excel offers to "repair"), then point
+        # them at our variants
+        new_xf = re.sub(r'\s(?:fillId|fontId|applyFill|applyFont)="[^"]*"', '', new_xf)
         new_xf = re.sub(r'(<xf\b)',
                         r'\1 fillId="%d" fontId="%d" applyFill="1" applyFont="1"' % (fill_count, font_count),
                         new_xf, count=1)
         xf_index = len(re.findall(r"<xf\b", xfs.group(1)))
         sx_new = sx_new.replace("</cellXfs>", new_xf + "</cellXfs>")
-        self.parts["xl/styles.xml"] = sx_new.encode("utf-8")
+        self.parts["xl/styles.xml"] = _dedupe_xf_attrs(sx_new).encode("utf-8")
         return xf_index
 
     def _get_red_style(self, base_style):
