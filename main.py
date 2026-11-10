@@ -32,7 +32,8 @@ def selftest():
 
     lines = []
     try:
-        xlsx = next(iter(glob.glob(os.path.join(RUN_DIR, "*.xlsx"))), None)
+        xlsx = next((p for p in glob.glob(os.path.join(RUN_DIR, "*.xlsx"))
+                     if not os.path.basename(p).startswith("~$")), None)
         lines.append(f"workbook found: {os.path.basename(xlsx) if xlsx else None}")
         assert xlsx, "no workbook found next to exe"
         copy = os.path.join(tempfile.gettempdir(), "islad_selftest.xlsx")

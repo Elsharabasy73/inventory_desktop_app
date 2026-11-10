@@ -318,19 +318,27 @@ def _norm_cpu(cpu, ram_gen_from_list=None):
     if not cpu:
         return None, None
     s = str(cpu).lower()
+    gen = None
     if "xeon" in s:
         conc = "Xenon"  # matches existing data spelling
-    elif "ryzen" in s:
-        conc = "Ryzen"
-    else:
-        m = re.search(r"\bi\s*([3579])", s)
-        conc = f"Ci{m.group(1)}" if m else \
-            ("Pentium" if "pentium" in s else
-             ("Celeron" if "celeron" in s else
-              ("Athlon" if "athlon" in s else "CPU")))
+        # workbook convention: Xeon's Gen column holds the model, e.g. 'E5-2680'
+        mx = re.search(r"\b([a-z]\d?)\s*-\s*(\d{4}[a-z]?)\b", s)
+        if mx:
+            gen = f"{mx.group(1).upper()}-{mx.group(2).upper()}"
+        return conc, gen
+    if "ryzen" in s:
+        mr = re.search(r"ryzen\s*(?:ai\s*)?(\d)", s)
+        return (f"Ryzen {mr.group(1)}" if mr else "Ryzen"), None
+    mu = re.search(r"core\(?t?m?\)?\s*ultra\s*(\d)", s)
+    if mu:
+        return f"Ultra {mu.group(1)}", None
+    m = re.search(r"\bi\s*([3579])", s)
+    conc = f"Ci{m.group(1)}" if m else \
+        ("Pentium" if "pentium" in s else
+         ("Celeron" if "celeron" in s else
+          ("Athlon" if "athlon" in s else "CPU")))
 
-    gen = None
-    if conc not in ("Xenon", "Ryzen"):
+    if conc.startswith("Ci"):
         ms = re.search(r"(\d{1,2})\s*(?:st|nd|rd|th)\s*gen", s)
         if not ms:
             ms = re.search(r"gen(?:eration)?\s*(\d{1,2})", s)
@@ -448,10 +456,34 @@ def _registry_vram_for(gpu_name):
     return max(m for _d, m in cands)
 
 
+_VIRTUAL_VGA = ("microsoft basic", "microsoft remote", "remote display", "parsec",
+                "citrix", "vmware", "virtualbox", "hyper-v", "displaylink",
+                "meta virtual", "spacedesk", "idd ", "indirect display")
+
+
+def is_builtin_gpu(name):
+    """True for graphics built into the CPU (Intel HD/UHD/Iris/Arc iGPU,
+    AMD 'Radeon Graphics'/Vega/7x0M APUs) rather than a separate card."""
+    lo = (name or "").lower()
+    if "intel" in lo or "iris" in lo:
+        # Intel Arc A-series / B-series desktop cards are discrete
+        return not re.search(r"\barc\b(?:\(tm\))?\s*[ab]\d{3}", lo)
+    if any(x in lo for x in ("amd", "radeon", "ati ")):
+        return bool(re.search(r"radeon\s*(?:\(tm\))?\s*(?:graphics|vega|r[57] graphics|\d{3}m\b)"
+                              r"|vega\s*\d+\s*graphics", lo))
+    return False
+
+
 def _norm_vga(vgas):
-    """'4 GB' size + 'Nvidia/Intel/AMD' brand to match the List sheet."""
+    """'4 GB' size (or 'Built-In' for integrated graphics) + 'Nvidia/Intel/AMD'
+    brand to match the List sheet."""
     if not vgas:
         return None, None
+    # ignore remote-desktop / virtual adapters
+    real = [v for v in vgas
+            if (v.get("name") or "") and
+            not any(x in (v.get("name") or "").lower() for x in _VIRTUAL_VGA)]
+    vgas = real or vgas
     # prefer a discrete card if present
     best = None
     for v in vgas:
@@ -471,6 +503,9 @@ def _norm_vga(vgas):
     brand = "Nvidia" if any(x in lo for x in ("nvidia", "geforce", "quadro")) else \
         ("AMD" if any(x in lo for x in ("amd", "radeon", "radeon")) else
          ("Intel" if "intel" in lo or "iris" in lo else None))
+    if is_builtin_gpu(name):
+        # integrated graphics borrow system RAM: the List records them as 'Built-In'
+        return "Built-In", brand
     ram = best.get("ram")
     gb = None
     if ram:
@@ -579,6 +614,21 @@ def split_model_part(d):
     return d
 
 
+# standard laptop panel sizes by aspect ratio (16:9 vs 16:10 / 3:2)
+_PANELS_WIDE = (11.6, 12.5, 13.3, 14, 15.6, 17.3)
+_PANELS_TALL = (12.1, 13.3, 13.5, 14, 15.4, 16, 17)
+
+
+def laptop_panel_size(h_cm, v_cm):
+    """Nominal size of a laptop panel from EDID width/height in cm.
+    EDID rounds to whole cm, so a 15.6\" panel measures ~15.3\"; snap to the
+    nearest standard size of the same aspect ratio."""
+    diag = (h_cm * h_cm + v_cm * v_cm) ** 0.5 / 2.54
+    sizes = _PANELS_WIDE if h_cm / v_cm >= 1.7 else _PANELS_TALL
+    best = min(sizes, key=lambda s: abs(s - diag))
+    return best if abs(best - diag) <= 0.6 else round(diag, 1)
+
+
 def normalize(raw):
     """Shape a collected scan into Excel-ready values."""
     comp = raw.get("computer") or {}
@@ -593,11 +643,13 @@ def normalize(raw):
         try:
             h, v = float(m.get("h") or 0), float(m.get("v") or 0)
             if h and v:
-                sizes.append((h * h + v * v) ** 0.5 / 2.54)
+                sizes.append((h, v))
         except (TypeError, ValueError):
             pass
     if laptop and sizes:
-        size = round(min(sizes), 1)  # builtin panel = smallest
+        # builtin panel = smallest
+        h, v = min(sizes, key=lambda hv: hv[0] * hv[0] + hv[1] * hv[1])
+        size = laptop_panel_size(h, v)
 
     serial = (comp.get("serial") or "").strip() or None
     hostname = comp.get("hostname")

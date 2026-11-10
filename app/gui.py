@@ -9,7 +9,7 @@ import tkinter as tk
 from tkinter import ttk, messagebox, filedialog
 
 import collector
-from inventory import Inventory, backup
+from inventory import Inventory, backup, snap_to_options, snap_value
 
 APP_TITLE = "ISLA Inventory Collector"
 FIELD_LABELS = [
@@ -26,12 +26,45 @@ def app_dir():
     return os.path.dirname(os.path.abspath(__file__))
 
 
+class ScrollableFrame(ttk.Frame):
+    """A frame with a vertical scrollbar: put children in `.inner`.
+    The mouse wheel scrolls whichever ScrollableFrame the pointer is over."""
+
+    def __init__(self, master, **kw):
+        super().__init__(master, **kw)
+        self.canvas = tk.Canvas(self, highlightthickness=0, borderwidth=0)
+        self.vbar = ttk.Scrollbar(self, orient="vertical", command=self.canvas.yview)
+        self.canvas.configure(yscrollcommand=self.vbar.set)
+        self.vbar.pack(side="right", fill="y")
+        self.canvas.pack(side="left", fill="both", expand=True)
+        self.inner = ttk.Frame(self.canvas)
+        self._win = self.canvas.create_window((0, 0), window=self.inner, anchor="nw")
+        self.inner.bind("<Configure>", self._on_inner)
+        self.canvas.bind("<Configure>", self._on_canvas)
+        self.canvas.bind("<Enter>", lambda _e: self.bind_all("<MouseWheel>", self._on_wheel))
+        self.canvas.bind("<Leave>", lambda _e: self.unbind_all("<MouseWheel>"))
+
+    def _on_inner(self, _e=None):
+        self.canvas.configure(scrollregion=self.canvas.bbox("all"))
+
+    def _on_canvas(self, e):
+        self.canvas.itemconfigure(self._win, width=e.width)  # children follow window width
+
+    def _on_wheel(self, e):
+        if self.inner.winfo_reqheight() > self.canvas.winfo_height():
+            self.canvas.yview_scroll(int(-e.delta / 120) or (-1 if e.delta > 0 else 1), "units")
+
+    def scroll_top(self):
+        self.canvas.yview_moveto(0)
+
+
 class ItemEditor(ttk.LabelFrame):
     """Editable grid of fields for one scanned item (computer / monitor / printer)."""
 
     KEY_FIELDS = ["Name", "Device Name", "E Code", "Brand", "Model", "Part",
                   "Serial", "Type", "Size", "CPU", "CPU Gen", "Ram", "Ram Gen",
                   "Vga", "Vga Brand", "CD", "Output", "Remarks"]
+    NEW_OPTION_COLOR = "#B35900"  # label colour for a value that is not a List option
 
     def __init__(self, master, title, values, sheet, inv, log, cols=3):
         super().__init__(master, text=f" {title} ", padding=8)
@@ -39,9 +72,14 @@ class ItemEditor(ttk.LabelFrame):
         self.inv = inv
         self.log = log
         self.entries = {}
+        self.labels = {}
         self.red = False
         self.status_label = None
         self.section = title
+        try:
+            self.options = inv.list_options(sheet) if inv else {}
+        except Exception:
+            self.options = {}
 
         grid = self.entries_grid = ttk.Frame(self)
         grid.pack(fill="both", expand=True)
@@ -56,11 +94,24 @@ class ItemEditor(ttk.LabelFrame):
             lbl = ttk.Label(grid, text=key if key != "Type2" else "Type")
             lbl.grid(row=r, column=c * 2, sticky="e", padx=(10, 3), pady=2)
             var = tk.StringVar(value="" if values.get(key) is None else str(values.get(key)))
-            ent = ttk.Entry(grid, textvariable=var, width=20)
+            opts = self.options.get(key)
+            if opts:
+                # drop-down of the management List; typing a new value is still allowed
+                ent = ttk.Combobox(grid, textvariable=var, values=opts, width=18)
+                var.trace_add("write", lambda *_a, k=key: self._mark_new_option(k))
+            else:
+                ent = ttk.Entry(grid, textvariable=var, width=20)
             ent.grid(row=r, column=c * 2 + 1, sticky="we", padx=(0, 8), pady=2)
             if key in editable_manual:
                 ent.configure(font=("Segoe UI", 9, "bold"))
             self.entries[key] = var
+            self.labels[key] = lbl
+        for c in range(cols):
+            grid.columnconfigure(c * 2 + 1, weight=1)
+        self.new_opt_label = ttk.Label(self, text="", foreground=self.NEW_OPTION_COLOR)
+        self.new_opt_label.pack(fill="x", anchor="w")
+        for key in self.entries:
+            self._mark_new_option(key)
         bottom = ttk.Frame(self)
         bottom.pack(fill="x", pady=(6, 0))
         self.status_label = ttk.Label(bottom, text="", foreground="#555")
@@ -68,6 +119,22 @@ class ItemEditor(ttk.LabelFrame):
         self.save_btn = ttk.Button(bottom, text="Save to sheet", command=self.save)
         self.save_btn.pack(side="right", padx=4)
         ttk.Button(bottom, text="Mark as changed (red row)", command=self.save_red).pack(side="right")
+
+    def _mark_new_option(self, key):
+        """Colour the label of a field whose value is not one of the List
+        options, and list those fields under the grid (they become new options)."""
+        opts = self.options.get(key)
+        if not opts or key not in self.labels:
+            return
+        v = self.entries[key].get().strip()
+        is_new = bool(v) and snap_value(key, v, opts) is None
+        self.labels[key].configure(foreground=self.NEW_OPTION_COLOR if is_new else "")
+        self.labels[key].configure(text=(key + " *") if is_new else key)
+        new = [k for k in self.labels
+               if self.labels[k].cget("text").endswith(" *")]
+        self.new_opt_label.configure(
+            text=("* Not in the List sheet — pick an option from the drop-down, or save "
+                  "to add it as a new option: " + ", ".join(new)) if new else "")
 
     def collect_values(self):
         out = {}
@@ -169,8 +236,9 @@ class App(tk.Tk):
 
         ttk.Label(self.tab_items, text="Press “Scan this PC”, fill in Name and E Code for each "
                                        "item, then save.").pack(anchor="w", padx=6, pady=6)
-        self.items_holder = ttk.Frame(self.tab_items)
-        self.items_holder.pack(fill="both", expand=True)
+        self.items_scroll = ScrollableFrame(self.tab_items)
+        self.items_scroll.pack(fill="both", expand=True)
+        self.items_holder = self.items_scroll.inner
 
         self._build_manual_tab()
         self._build_log_tab()
@@ -191,28 +259,34 @@ class App(tk.Tk):
                                          state="readonly", width=12)
         self.manual_sheet.set("Devices")
         self.manual_sheet.pack(side="left", padx=6)
-        self.manual_holder = ttk.Frame(f)
-        self.manual_holder.pack(fill="both", expand=True)
-        empty = dict.fromkeys(ItemEditor.KEY_FIELDS, "")
+        ttk.Button(top, text="New entry form", command=self.new_manual).pack(side="left", padx=6)
+        self.manual_scroll = ScrollableFrame(f)
+        self.manual_scroll.pack(fill="both", expand=True)
+        self.manual_holder = self.manual_scroll.inner
         self.manual_editor = None
-        btnrow = ttk.Frame(f)
-        btnrow.pack(fill="x", padx=8, pady=6)
-        ttk.Button(btnrow, text="New entry form", command=self.new_manual).pack(side="left")
 
     def new_manual(self):
+        if not self._ensure_workbook():
+            return
         empty = dict.fromkeys(ItemEditor.KEY_FIELDS, "")
         if self.manual_editor:
             self.manual_editor.destroy()
         self.manual_editor = ItemEditor(self.manual_holder,
                                         f"Manual entry → {self.manual_sheet.get()}",
                                         empty, self.manual_sheet.get(),
-                                        self._log)
+                                        self.inv, self._log)
         self.manual_editor.pack(fill="x", padx=8, pady=6)
         self.manual_editor.app_callback_network = self._network_after_save
+        self.manual_scroll.scroll_top()
 
     def _build_log_tab(self):
-        self.log_text = tk.Text(self.tab_log, height=10, state="disabled", wrap="word")
-        self.log_text.pack(fill="both", expand=True, padx=6, pady=6)
+        frame = ttk.Frame(self.tab_log)
+        frame.pack(fill="both", expand=True, padx=6, pady=6)
+        self.log_text = tk.Text(frame, height=10, state="disabled", wrap="word")
+        bar = ttk.Scrollbar(frame, orient="vertical", command=self.log_text.yview)
+        self.log_text.configure(yscrollcommand=bar.set)
+        bar.pack(side="right", fill="y")
+        self.log_text.pack(side="left", fill="both", expand=True)
 
     def _log(self, msg):
         def do():
@@ -229,7 +303,9 @@ class App(tk.Tk):
 
     # ---------- workbook ----------
     def _auto_find_xlsx(self):
-        cands = [p for p in os.listdir(app_dir()) if p.lower().endswith(".xlsx")]
+        # skip Excel's '~$name.xlsx' lock file (exists while the workbook is open)
+        cands = [p for p in os.listdir(app_dir())
+                 if p.lower().endswith(".xlsx") and not p.startswith("~$")]
         if cands:
             self._use_xlsx(os.path.join(app_dir(), cands[0]))
         else:
@@ -318,6 +394,7 @@ class App(tk.Tk):
         sheet = "Laptop" if comp["Type"] == "Laptop" else "Desktop"
         # computer section
         comp_vals = {k: v for k, v in comp.items() if not k.startswith("_")}
+        comp_vals = self._snap(sheet, comp_vals)
         comp_vals["Device Name"] = comp.get("_hostname") or ""
         self.computer_editor = ItemEditor(self.items_holder,
                                           f"Computer → {sheet} sheet",
@@ -337,7 +414,7 @@ class App(tk.Tk):
 
         if data["monitors"]:
             for i, m in enumerate(data["monitors"], 1):
-                vals = dict(m)
+                vals = self._snap("Monitors", dict(m))
                 editor = ItemEditor(self.items_holder,
                                     f"Monitor {i} → Monitors sheet", vals,
                                     "Monitors", self.inv, self._log, cols=4)
@@ -360,6 +437,12 @@ class App(tk.Tk):
                 vals.pop("_pnet_name", None)
                 vals.pop("_pnet_ip", None)
                 vals.pop("_pnet_mac", None)
+                vals = self._snap("Printers", vals)
+                # Windows can't tell a copier from an inkjet: leave Type/Output
+                # empty so they are picked from the List drop-downs
+                if vals.get("Type") == "Printer":
+                    vals["Type"] = None
+                vals.setdefault("Output", None)
                 has_serial = bool(vals.get("Serial"))
                 title = (f"Printer {i} → Printers sheet"
                          + ("" if has_serial else
@@ -370,8 +453,18 @@ class App(tk.Tk):
                 editor.pack(fill="x", padx=6, pady=4)
                 editor.app_callback_network = self._network_after_save
 
+        self.items_scroll.scroll_top()
         self.nb.select(self.tab_items)
         self._status("Scan done — review items and save.")
+
+    def _snap(self, sheet, values):
+        """Rewrite scanned values to the workbook List spelling where one fits."""
+        try:
+            out, _missing = snap_to_options(values, self.inv.list_options(sheet))
+            return out
+        except Exception as e:
+            self._log(f"List matching skipped for {sheet}: {e}")
+            return values
 
     def _describe_state(self, state):
         if state["status"] == "unchanged":

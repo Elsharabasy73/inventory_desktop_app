@@ -32,6 +32,78 @@ LIST_COL_BY_HEADER = {
 TYPE_LIST_COL = {"Desktop": "K", "Printers": "L", "Devices": "N"}
 # sheets whose "Size" comes from List col J (monitor sizes)
 SIZE_LIST_SHEETS = ("Laptop", "Monitors")
+# sizes this close (inches) count as equal ('15.60' == '15.6'); kept small so
+# 15.4 and 15.6 stay distinct — rounding of measured panels is done in collector
+SIZE_TOLERANCE = 0.05
+# spellings used in the management List that differ from what Windows reports
+_KEY_ALIASES = {"rayzen": "ryzen", "xenon": "xeon", "aser": "acer",
+                "integrated": "builtin", "onboard": "builtin"}
+
+
+def list_colmap(sheet):
+    """{header: List-sheet column letter} for the dropdown-backed fields of a sheet."""
+    colmap = dict(LIST_COL_BY_HEADER)
+    tcol = TYPE_LIST_COL.get(sheet)
+    if tcol:
+        colmap["Type"] = tcol
+    if sheet in SIZE_LIST_SHEETS:
+        colmap["Size"] = "J"
+    return colmap
+
+
+def _key(v):
+    """Comparison key: case, spaces, hyphens and dots ignored, List typos aliased.
+    'Built-In' == 'built in', 'Rayzen 5' == 'Ryzen 5', 'DDR 4' == 'DDR4'."""
+    k = re.sub(r"[\s\-_./()]+", "", str(v).strip().lower())
+    for wrong, right in _KEY_ALIASES.items():
+        if k.startswith(wrong):
+            k = right + k[len(wrong):]
+    return k
+
+
+def _as_float(v):
+    try:
+        return float(str(v).strip().replace('"', ""))
+    except (TypeError, ValueError):
+        return None
+
+
+def snap_value(header, value, options):
+    """Return the List option that `value` means, or None when nothing fits.
+    Text: same _key(). Size: nearest List size within SIZE_TOLERANCE inches."""
+    if value in (None, "") or not options:
+        return None
+    k = _key(value)
+    for opt in options:
+        if _key(opt) == k:
+            return opt
+    if header == "Size":
+        f = _as_float(value)
+        if f is not None:
+            nums = [(abs(_as_float(o) - f), o) for o in options if _as_float(o) is not None]
+            if nums:
+                d, best = min(nums, key=lambda t: t[0])
+                if d <= SIZE_TOLERANCE:
+                    return best
+    return None
+
+
+def snap_to_options(values, options):
+    """Rewrite values to the List spelling wherever an option fits.
+    Returns (new_values, not_in_list) where not_in_list = [(header, value)]
+    for filled fields that have options but no fitting one."""
+    out = dict(values)
+    missing = []
+    for header, opts in options.items():
+        v = out.get(header)
+        if v in (None, ""):
+            continue
+        hit = snap_value(header, v, opts)
+        if hit is not None:
+            out[header] = hit
+        else:
+            missing.append((header, v))
+    return out, missing
 
 
 def backup(path):
@@ -163,44 +235,55 @@ class Inventory:
                             match=(sheet, row, vals), diffs=diff)
         return dict(status="new", match=None, diffs=[])
 
-    # -------------- dropdown list extension --------------
-    def extend_list_choices(self, values, sheet):
-        """If any auto-collected value is not yet in its List-sheet dropdown
-        column, append it (so future manual entries include it).
-        Returns list of (header, col, value) actually added."""
+    # -------------- dropdown list (List sheet) --------------
+    @staticmethod
+    def _read_list_columns(ed):
+        """{column letter: [cell values in row order]} of the List sheet (header skipped)."""
         from xml.sax.saxutils import unescape
-        colmap = dict(LIST_COL_BY_HEADER)
-        tcol = TYPE_LIST_COL.get(sheet)
-        if tcol:
-            colmap["Type"] = tcol
-        if sheet in SIZE_LIST_SHEETS:
-            colmap["Size"] = "J"
-
-        ed = SheetEditor(self.path)
         part = ed.sheet_map["List"]["xml"]
         lx = ed.parts[part].decode("utf-8")
-        sst_x = ed.parts["xl/sharedStrings.xml"].decode("utf-8")
         sst = []
-        for m in re.finditer(r"<si\b[^>]*>(.*?)</si>", sst_x, re.DOTALL):
-            texts = re.findall(r"<t(?:\b[^>]*)?>(.*?)</t>", m.group(1), re.DOTALL)
-            sst.append(unescape("".join(texts)) if texts else "")
-        existing = {}
+        if "xl/sharedStrings.xml" in ed.parts:
+            sst_x = ed.parts["xl/sharedStrings.xml"].decode("utf-8")
+            for m in re.finditer(r"<si\b[^>]*>(.*?)</si>", sst_x, re.DOTALL):
+                texts = re.findall(r"<t(?:\b[^>]*)?>(.*?)</t>", m.group(1), re.DOTALL)
+                sst.append(unescape("".join(texts)) if texts else "")
+        cols = {}
         for cm in re.finditer(r'<c\b([^>]*?)(?:/>|>(.*?)</c>)', lx, re.DOTALL):
             ref = re.search(r'r="([A-Z]+)(\d+)"', cm.group(1))
-            if not ref:
-                continue
-            col = ref.group(1)
-            if ref.group(2) == "1":
-                continue  # header
+            if not ref or ref.group(2) == "1":
+                continue  # no ref / header row
             vm = re.search(r"<v>(\d+)</v>", cm.group(2) or "")
             if 't="s"' in cm.group(1) and vm:
-                existing.setdefault(col, set()).add(_norm(sst[int(vm.group(1))]))
+                v = sst[int(vm.group(1))]
             else:
                 texts = re.findall(r"<t(?:\b[^>]*)?>(.*?)</t>", cm.group(2) or "", re.DOTALL)
                 vm2 = re.search(r"<v>([^<]*)</v>", cm.group(2) or "")
-                v = ("".join(texts)) if texts else (vm2.group(1) if vm2 else "")
-                if v:
-                    existing.setdefault(col, set()).add(_norm(v))
+                v = unescape("".join(texts)) if texts else (vm2.group(1) if vm2 else "")
+                f = _as_float(v)
+                if f is not None and not texts:
+                    v = str(int(f)) if f == int(f) else str(f)  # 23.0 -> '23'
+            if str(v).strip():
+                cols.setdefault(ref.group(1), []).append(str(v).strip())
+        return cols
+
+    def list_options(self, sheet):
+        """{header: [List options]} for the dropdown-backed fields of `sheet`."""
+        try:
+            cols = self._read_list_columns(SheetEditor(self.path))
+        except (KeyError, ValueError):
+            return {}
+        return {h: cols.get(c, []) for h, c in list_colmap(sheet).items()}
+
+    def extend_list_choices(self, values, sheet):
+        """Append a value to its List-sheet dropdown column only when no
+        existing option fits (values are snapped to List spelling first, so
+        'built in' or 'Ryzen 5' never create near-duplicates).
+        Returns list of (header, col, value) actually added."""
+        colmap = list_colmap(sheet)
+        ed = SheetEditor(self.path)
+        cols = self._read_list_columns(ed)
+        existing = {c: {_key(v) for v in vs} for c, vs in cols.items()}
 
         added = []
         for header, col in colmap.items():
@@ -209,10 +292,12 @@ class Inventory:
                 continue
             if header == "Model":
                 val = split_model_part({"Model": val})["Model"]
-            if _norm(val) in existing.get(col, set()):
+            if _key(val) in existing.get(col, set()):
+                continue
+            if header == "Size" and snap_value("Size", val, cols.get(col, [])):
                 continue
             ed.append_list_cell(col, val)
-            existing.setdefault(col, set()).add(_norm(val))
+            existing.setdefault(col, set()).add(_key(val))
             added.append((header, col, val))
         if added:
             ed.save(self.path)
@@ -246,6 +331,8 @@ class Inventory:
     def save_item(self, sheet, item, name, ecode, red=False, force=False):
         """Append item to its sheet.
         Returns dict(result=..., row=..., diffs=..., message=...)."""
+        # write the List's own spelling ('built in' -> 'Built-In', 15.3 -> 15.6)
+        item, _missing = snap_to_options(item, self.list_options(sheet))
         res = self.analyze(sheet, item)
         status = res["status"]
         if status == "unchanged" and not force:
