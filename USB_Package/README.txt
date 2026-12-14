@@ -2,7 +2,7 @@
 
 ## What's in this folder
 -  ISLA_Inventory.exe   → the program (already contains everything it needs)
--  جرد2.xlsx            → YOUR inventory workbook (the program edits this file)
+-  inventory.xlsx       → YOUR inventory workbook (the program edits this file)
 -  backup\              → created automatically; a timestamped copy of the xlsx
                            is saved here before every change (never delete it all)
 
@@ -10,7 +10,9 @@ Copy BOTH files (and the folder as a whole) to the USB drive.
 
 ## On any PC
 1. Plug the USB in, open the folder, double-click ISLA_Inventory.exe.
-2. The program auto-loads جرد2.xlsx from the same folder.
+   Windows asks for administrator rights — press Yes (needed for full
+   hardware info such as monitor serials).
+2. The program auto-loads inventory.xlsx from the same folder.
 3. Click "Scan this PC" — it collects:
       - Laptop or Desktop: Brand, Model, Part, Serial, Size, CPU, CPU Gen,
         Ram, Ram Gen, Vga, Vga Brand, CD
@@ -31,8 +33,10 @@ Copy BOTH files (and the folder as a whole) to the USB drive.
    ever seen on (Date, Name, E Code, Serial, Item Type, Network, IP, MAC).
 
 ## Tips
-- If monitor serials come out empty → click "Run as Administrator",
-  or type them manually.
+- If monitor serials come out empty → type them manually (if you pressed
+  No at the admin prompt, a "Run as Administrator" button appears).
+- Drop-down fields use the options in the List sheet. A value marked with
+  * is not in the List and will be added as a new option when saved.
 - If the xlsx is open in Excel when you save → close Excel first; the
   program will warn you and nothing is corrupted.
 - First run on a new PC: Windows SmartScreen may show "Windows protected

@@ -7,7 +7,7 @@ import zipfile
 
 import openpyxl
 
-MASTER = r"D:\SCAD\ISLA\جرد\inventory_program\جرد2.xlsx"
+MASTER = r"D:\SCAD\ISLA\جرد\inventory_program\inventory.xlsx"
 
 with warnings.catch_warnings():
     warnings.simplefilter("ignore")

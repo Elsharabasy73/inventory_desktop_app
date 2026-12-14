@@ -12,12 +12,21 @@ import collector
 from inventory import Inventory, backup, snap_to_options, snap_value
 
 APP_TITLE = "ISLA Inventory Collector"
+WORKBOOK_NAME = "inventory.xlsx"  # loaded automatically from the program's folder
 FIELD_LABELS = [
     ("Brand", "Brand"), ("Model", "Model"), ("Part", "Part"), ("Serial", "Serial"),
     ("Type", "Type"), ("Size", "Size"), ("CPU", "CPU"), ("CPU Gen", "CPU Gen"),
     ("Ram", "Ram"), ("Ram Gen", "Ram Gen"), ("Vga", "Vga"), ("Vga Brand", "Vga Brand"),
     ("CD", "CD"), ("Type2", "Type"),
 ]
+
+
+def is_admin():
+    try:
+        import ctypes
+        return bool(ctypes.windll.shell32.IsUserAnAdmin())
+    except Exception:
+        return False
 
 
 def app_dir():
@@ -98,6 +107,8 @@ class ItemEditor(ttk.LabelFrame):
             if opts:
                 # drop-down of the management List; typing a new value is still allowed
                 ent = ttk.Combobox(grid, textvariable=var, values=opts, width=18)
+                # Tk's combobox changes its value on mouse-wheel; scroll the page instead
+                ent.bind("<MouseWheel>", self._wheel_to_page)
                 var.trace_add("write", lambda *_a, k=key: self._mark_new_option(k))
             else:
                 ent = ttk.Entry(grid, textvariable=var, width=20)
@@ -119,6 +130,14 @@ class ItemEditor(ttk.LabelFrame):
         self.save_btn = ttk.Button(bottom, text="Save to sheet", command=self.save)
         self.save_btn.pack(side="right", padx=4)
         ttk.Button(bottom, text="Mark as changed (red row)", command=self.save_red).pack(side="right")
+
+    def _wheel_to_page(self, e):
+        w = self.master
+        while w is not None and not isinstance(w, ScrollableFrame):
+            w = getattr(w, "master", None)
+        if w is not None:
+            w._on_wheel(e)
+        return "break"  # never let the wheel change the selected value
 
     def _mark_new_option(self, key):
         """Colour the label of a field whose value is not one of the List
@@ -221,7 +240,8 @@ class App(tk.Tk):
         ttk.Button(actions, text="🌐  Network info", command=self.show_network).pack(side="left")
         self.admin_btn = ttk.Button(actions, text="⬆  Run as Administrator",
                                     command=self.run_admin)
-        self.admin_btn.pack(side="right")
+        if not is_admin():  # the exe requests admin at start-up; button is a fallback
+            self.admin_btn.pack(side="right")
 
         self.pbar = ttk.Progressbar(self, mode="indeterminate", length=200)
 
@@ -306,6 +326,8 @@ class App(tk.Tk):
         # skip Excel's '~$name.xlsx' lock file (exists while the workbook is open)
         cands = [p for p in os.listdir(app_dir())
                  if p.lower().endswith(".xlsx") and not p.startswith("~$")]
+        # prefer the standard workbook name when several .xlsx files are present
+        cands.sort(key=lambda p: p.lower() != WORKBOOK_NAME.lower())
         if cands:
             self._use_xlsx(os.path.join(app_dir(), cands[0]))
         else:

@@ -13,7 +13,7 @@ import gui
 import collector
 import openpyxl
 
-XLSX = r"D:\SCAD\ISLA\جرد\inventory_program\جرد2.xlsx"
+XLSX = r"D:\SCAD\ISLA\جرد\inventory_program\inventory.xlsx"
 copy = os.path.join(tempfile.gettempdir(), "islad_gui_test2.xlsx")
 shutil.copy2(XLSX, copy)
 

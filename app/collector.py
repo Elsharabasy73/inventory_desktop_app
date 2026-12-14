@@ -30,7 +30,10 @@ $out.computer = [ordered]@{
   cpu          = $cpu.Name
   cores        = $cpu.NumberOfCores
   ramModules   = @($mem | ForEach-Object { [ordered]@{ cap = $_.Capacity; type = $_.SMBIOSMemoryType } })
-  cdrom        = @(Get-CimInstance Win32_CDROMDrive).Count
+  # mounted ISOs / virtual drives (Microsoft Virtual DVD-ROM, Daemon Tools…) are not a CD drive
+  cdrom        = @(Get-CimInstance Win32_CDROMDrive | Where-Object {
+                   $_.PNPDeviceID -notmatch 'VEN_MSFT|VIRTUAL|DTSOFT|ELBY|MSFT_VHD' -and
+                   $_.Name -notmatch 'Virtual' }).Count
   hostname     = $env:COMPUTERNAME
 }
 

@@ -1,4 +1,4 @@
-# One-time restructuring of جرد2.xlsx via Excel COM (preserves dropdowns & formulas).
+# One-time restructuring of inventory.xlsx via Excel COM (preserves dropdowns & formulas).
 # Backs up the original first. Safe to re-run: detects what's already done.
 import os
 import shutil
@@ -8,7 +8,7 @@ import time
 import pythoncom
 import win32com.client
 
-SRC = r"D:\SCAD\ISLA\جرد\inventory_program\جرد2.xlsx"
+SRC = r"D:\SCAD\ISLA\جرد\inventory_program\inventory.xlsx"
 BACKUP_DIR = r"D:\SCAD\ISLA\جرد\inventory_program\backup"
 
 # sheet -> (add_network_cols, extra)
@@ -37,7 +37,7 @@ def colon_headers(tbl):
 def main():
     os.makedirs(BACKUP_DIR, exist_ok=True)
     ts = time.strftime("%Y-%m-%d_%H%M%S")
-    backup = os.path.join(BACKUP_DIR, f"جرد2_before_restructure_{ts}.xlsx")
+    backup = os.path.join(BACKUP_DIR, f"inventory_before_restructure_{ts}.xlsx")
     shutil.copy2(SRC, backup)
     print("backup:", backup)
 

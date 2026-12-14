@@ -9,7 +9,7 @@ import time
 import pythoncom
 import win32com.client
 
-SRC = r"D:\SCAD\ISLA\جرد\inventory_program\جرد2.xlsx"
+SRC = r"D:\SCAD\ISLA\جرد\inventory_program\inventory.xlsx"
 BACKUP_DIR = r"D:\SCAD\ISLA\جرد\inventory_program\backup"
 SHEETS = ["Devices", "Printers", "Monitors", "Desktop", "Laptop"]
 
@@ -17,7 +17,7 @@ SHEETS = ["Devices", "Printers", "Monitors", "Desktop", "Laptop"]
 def main():
     os.makedirs(BACKUP_DIR, exist_ok=True)
     ts = time.strftime("%Y-%m-%d_%H%M%S")
-    backup = os.path.join(BACKUP_DIR, f"جرد2_before_devicename_{ts}.xlsx")
+    backup = os.path.join(BACKUP_DIR, f"inventory_before_devicename_{ts}.xlsx")
     shutil.copy2(SRC, backup)
     print("backup:", backup)
 

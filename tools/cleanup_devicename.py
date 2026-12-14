@@ -4,7 +4,7 @@ restructure run, moving its values into 'Name'."""
 import pythoncom
 import win32com.client
 
-SRC = r"D:\SCAD\ISLA\جرد\inventory_program\جرد2.xlsx"
+SRC = r"D:\SCAD\ISLA\جرد\inventory_program\inventory.xlsx"
 SHEETS = ["Devices", "Printers", "Monitors", "Desktop", "Laptop"]
 
 pythoncom.CoInitialize()

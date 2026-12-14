@@ -15,7 +15,7 @@ import collector
 import openpyxl
 from inventory import Inventory
 
-SRC = r"D:\SCAD\ISLA\جرد\inventory_program\جرد2.xlsx"
+SRC = r"D:\SCAD\ISLA\جرد\inventory_program\inventory.xlsx"
 copy = os.path.join(tempfile.gettempdir(), "islad_split_test.xlsx")
 shutil.copy2(SRC, copy)
 

@@ -3,7 +3,7 @@
 import pythoncom
 import win32com.client
 
-SRC = r"D:\SCAD\ISLA\جرد\inventory_program\جرد2.xlsx"
+SRC = r"D:\SCAD\ISLA\جرد\inventory_program\inventory.xlsx"
 pythoncom.CoInitialize()
 excel = win32com.client.DispatchEx("Excel.Application")
 excel.Visible = False
